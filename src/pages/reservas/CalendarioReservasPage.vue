@@ -1444,7 +1444,6 @@ const monthKey = computed(() => selectedDate.value.slice(0, 7))
 
 const casaFilterOptions = computed(() => {
     const casas = proyectoStore.casas.map((c) => ({ label: c.nombre, value: c.id }))
-    if (viewMode.value === 'mensual') return casas
     return [{ label: 'Todas las casas', value: null }, ...casas]
 })
 
@@ -1452,16 +1451,9 @@ const showCasaSections = computed(() => (
     filtroCasaId.value == null && roomsGrouped.value.length > 1
 ))
 
-const needsCasaBanner = computed(() => (
-    viewMode.value === 'mensual' && calendarCasaId.value == null
-))
+const needsCasaBanner = computed(() => false)
 
-const calendarCasaId = computed(() => {
-    if (viewMode.value === 'mensual') {
-        return filtroCasaId.value ?? casaActivaId.value ?? proyectoStore.casas[0]?.id ?? null
-    }
-    return filtroCasaId.value
-})
+const calendarCasaId = computed(() => filtroCasaId.value)
 
 const monthLabel = computed(() => {
     const parsed = qdate.extractDate(selectedDate.value, 'YYYY-MM-DD')
@@ -1737,6 +1729,10 @@ const typeBars = computed(() => {
     ]
 })
 
+watch(filtroCasaId, () => {
+    selectedHabitacionIds.value = []
+})
+
 watch([filtroCasaId, monthKey, viewMode], () => {
     if (skipMonthWatch) return
     loadData()
@@ -1746,16 +1742,6 @@ watch(viewMode, (mode) => {
     if (mode === 'libro') {
         scrollMapToDay(todayIso, 'auto')
     }
-    if (mode !== 'mensual' || filtroCasaId.value != null) return
-    const fallback = casaActivaId.value ?? proyectoStore.casas[0]?.id ?? null
-    if (fallback == null) return
-    skipMonthWatch = true
-    filtroCasaId.value = fallback
-    skipMonthWatch = false
-    Notify.create({
-        type: 'info',
-        message: 'La vista mensual muestra una sola casa.'
-    })
 })
 
 watch(monthKey, () => {
@@ -2697,12 +2683,6 @@ async function saveCreateReserva() {
 }
 
 async function loadData() {
-    if (viewMode.value === 'mensual' && calendarCasaId.value == null) {
-        rooms.value = []
-        reservas.value = []
-        return
-    }
-
     loading.value = true
     try {
         const parsed = qdate.extractDate(selectedDate.value, 'YYYY-MM-DD')
