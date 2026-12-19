@@ -278,7 +278,12 @@
                             </span>
                         </template>
                         <template #day="{ scope }">
-                            <div class="mday">
+                            <div
+                                class="mday"
+                                :class="{ 'is-drop-target': dragOverKey === `m-${scope.timestamp.date}` }"
+                                @dragover="onMonthDayDragOver($event, scope.timestamp.date)"
+                                @drop="onMonthDayDrop($event, scope.timestamp.date)"
+                            >
                                 <div class="mday-corner">
                                     <span
                                         v-if="dayEventsMap[scope.timestamp.date]?.length"
@@ -316,6 +321,9 @@
                                     :key="ev.id"
                                     type="button"
                                     class="cal-ev"
+                                    :draggable="canManage"
+                                    @dragstart="onReservaDragStart($event, ev, scope.timestamp.date, ev.habitacion_id)"
+                                    @dragend="onReservaDragEnd"
                                     :class="{
                                         'is-arrival': ev.fecha_entrada === scope.timestamp.date,
                                         'is-pendiente': ev.estado === 'pendiente'
@@ -409,8 +417,14 @@
                                 v-for="room in visibleRooms"
                                 :key="`bc-${room.id}-${day}`"
                                 class="book-cell"
-                                :class="{ 'is-today': day === todayIso, 'is-weekend': isWeekend(day) }"
+                                :class="{
+                                    'is-today': day === todayIso,
+                                    'is-weekend': isWeekend(day),
+                                    'is-drop-target': dragOverKey === `b-${room.id}-${day}`
+                                }"
                                 @click="onBookCellClick(room, day)"
+                                @dragover="onRoomDragOver($event, room, `b-${room.id}-${day}`, day)"
+                                @drop="onRoomDrop($event, room, day)"
                             >
                                 <template v-if="cellReservas(room.id, day).length">
                                     <button
@@ -418,6 +432,9 @@
                                         :key="ev.id"
                                         type="button"
                                         class="book-name"
+                                        :draggable="canManage"
+                                        @dragstart="onReservaDragStart($event, ev, day, room.id)"
+                                        @dragend="onReservaDragEnd"
                                         :class="{ 'is-pendiente': ev.estado === 'pendiente' }"
                                         :style="roomToneStyle(ev)"
                                         @click.stop="openReserva(ev)"
@@ -496,14 +513,23 @@
                                 v-for="day in planningDays"
                                 :key="`${row.room.id}-${day}`"
                                 class="grid-cell"
-                                :class="{ 'is-today': day === todayIso, 'is-weekend': isWeekend(day) }"
+                                :class="{
+                                    'is-today': day === todayIso,
+                                    'is-weekend': isWeekend(day),
+                                    'is-drop-target': dragOverKey === `d-${row.room.id}-${day}`
+                                }"
                                 @click="onPlanningCellClick(row.room, day)"
+                                @dragover="onRoomDragOver($event, row.room, `d-${row.room.id}-${day}`, day)"
+                                @drop="onRoomDrop($event, row.room, day)"
                             >
                                 <template v-if="cellReservas(row.room.id, day).length">
                                     <div
                                         v-for="ev in cellReservas(row.room.id, day)"
                                         :key="ev.id"
                                         class="plan-card"
+                                        :draggable="canManage"
+                                        @dragstart="onReservaDragStart($event, ev, day, row.room.id)"
+                                        @dragend="onReservaDragEnd"
                                         :class="{ 'is-pendiente': ev.estado === 'pendiente' }"
                                         :style="roomToneStyle(ev)"
                                         @click.stop="openReserva(ev)"
@@ -556,6 +582,132 @@
                 </div>
             </section>
         </div>
+
+        <!-- Mover reserva (arrastrar y soltar) -->
+        <q-dialog v-model="moveDialogOpen" persistent>
+            <q-card class="move-dialog">
+                <q-card-section class="q-pb-none">
+                    <div class="text-caption text-weight-bold text-primary">Mover reserva</div>
+                    <div class="text-h6 text-weight-bold">{{ moveDraft.clienteNombre }}</div>
+                    <div class="text-caption text-grey-7">
+                        Desde {{ moveDraft.habitacionOrigenNombre }}
+                    </div>
+                </q-card-section>
+
+                <q-card-section class="q-gutter-sm">
+                    <template v-if="moveDraft.requiresRoom">
+                        <div class="move-question">
+                            Elija la casa y la habitación de destino.
+                        </div>
+                        <q-select
+                            :model-value="moveDraft.casaId"
+                            :options="moveCasaOptions"
+                            emit-value
+                            map-options
+                            outlined
+                            dense
+                            label="Casa"
+                            @update:model-value="onMoveCasaChange"
+                        />
+                        <q-select
+                            v-model="moveDraft.habitacionId"
+                            :options="moveRoomOptions"
+                            :loading="moveRoomsLoading"
+                            emit-value
+                            map-options
+                            outlined
+                            dense
+                            label="Habitación"
+                            no-error-icon
+                        />
+                    </template>
+
+                    <div v-if="moveDraft.habitacionId" class="move-question">
+                        <template v-if="moveSameRoom && moveDayShift !== 0">
+                            ¿Seguro que quieres mover a <b>{{ moveDraft.clienteNombre }}</b>
+                            en la casa <b>{{ moveTargetCasaNombre }}</b>,
+                            habitación <b>{{ moveTargetRoomNombre }}</b>,
+                            hacia el <b>{{ formatDayShort(moveNuevaFechaEntrada) }}</b>?
+                        </template>
+                        <template v-else-if="moveDayShift !== 0">
+                            ¿Seguro que quieres cambiar a <b>{{ moveDraft.clienteNombre }}</b>
+                            a la casa <b>{{ moveTargetCasaNombre }}</b>,
+                            habitación <b>{{ moveTargetRoomNombre }}</b>,
+                            a partir del <b>{{ formatDayShort(moveNuevaFechaEntrada) }}</b>?
+                        </template>
+                        <template v-else>
+                            ¿Seguro que quieres cambiar a <b>{{ moveDraft.clienteNombre }}</b>
+                            a la casa <b>{{ moveTargetCasaNombre }}</b>,
+                            habitación <b>{{ moveTargetRoomNombre }}</b>?
+                        </template>
+                    </div>
+
+                    <div class="text-subtitle2 q-mt-md">Noches a mover</div>
+                    <q-option-group
+                        :model-value="moveDraft.scope"
+                        :options="moveScopeOptions"
+                        type="radio"
+                        color="primary"
+                        @update:model-value="onMoveScopeChange"
+                    />
+
+                    <div v-if="moveDraft.scope === 'varias'" class="row q-col-gutter-sm">
+                        <div class="col-6">
+                            <q-input
+                                v-model="moveDraft.desde"
+                                type="date"
+                                label="Desde (noche)"
+                                outlined
+                                dense
+                                :min="moveDraft.entrada"
+                                :max="moveDraft.ultimaNoche"
+                            />
+                        </div>
+                        <div class="col-6">
+                            <q-input
+                                v-model="moveDraft.hasta"
+                                type="date"
+                                label="Hasta (noche)"
+                                outlined
+                                dense
+                                :min="moveDraft.entrada"
+                                :max="moveDraft.ultimaNoche"
+                            />
+                        </div>
+                    </div>
+
+                    <div class="move-summary">
+                        <template v-if="moveRangoValido">
+                            Se moverán <b>{{ moveNoches }}</b> noche(s):
+                            del {{ formatDayShort(moveDraft.desde) }} al {{ formatDayShort(moveDraft.hasta) }}<template v-if="moveDayShift !== 0">
+                                → nuevas fechas: <b>{{ formatDayShort(moveNuevaFechaEntrada) }}</b>
+                                <template v-if="moveNoches > 1"> al <b>{{ formatDayShort(moveNuevaFechaFin) }}</b></template>
+                            </template>.
+                            <div v-if="moveResto" class="q-mt-xs">{{ moveResto }}</div>
+                        </template>
+                        <template v-else>
+                            <span class="text-negative">
+                                Revise las fechas: deben estar entre {{ formatDayShort(moveDraft.entrada) }} y
+                                {{ formatDayShort(moveDraft.ultimaNoche) }}, y el desde no puede ser posterior al hasta.
+                            </span>
+                        </template>
+                    </div>
+                </q-card-section>
+
+                <q-card-actions align="right" class="q-px-md q-pb-md">
+                    <q-btn flat no-caps label="Cancelar" color="grey-8" v-close-popup :disable="moveSaving" />
+                    <q-btn
+                        unelevated
+                        no-caps
+                        label="Sí, mover"
+                        color="primary"
+                        :loading="moveSaving"
+                        :disable="!moveRangoValido"
+                        @click="confirmMoveReserva"
+                    />
+                </q-card-actions>
+            </q-card>
+        </q-dialog>
 
         <!-- Day / reserva detail -->
         <q-dialog v-model="legendOpen">
@@ -2063,6 +2215,291 @@ function onBookCellClick(room, day) {
     }
 }
 
+/* ---------- Mover reservas (arrastrar y soltar) ---------- */
+const dragSource = ref(null)
+const dragOverKey = ref(null)
+const moveDialogOpen = ref(false)
+const moveSaving = ref(false)
+const moveRoomsLoading = ref(false)
+const moveRoomsCache = reactive({})
+const moveDraft = reactive({
+    reservaId: null,
+    clienteNombre: '',
+    habitacionOrigenId: null,
+    habitacionOrigenNombre: '',
+    entrada: '',
+    ultimaNoche: '',
+    sourceDay: '',
+    targetDay: '',
+    requiresRoom: false,
+    casaId: null,
+    habitacionId: null,
+    scope: 'una',
+    desde: '',
+    hasta: ''
+})
+
+/** Suma días a una fecha ISO (YYYY-MM-DD) sin problemas de zona horaria. */
+function shiftIso(iso, days) {
+    const d = new Date(`${iso}T00:00:00Z`)
+    d.setUTCDate(d.getUTCDate() + days)
+    return d.toISOString().slice(0, 10)
+}
+
+/** Número de noches entre dos fechas ISO inclusive (desde = primera noche, hasta = última noche). */
+function nightsBetween(desdeIso, hastaIso) {
+    return Math.round((new Date(`${hastaIso}T00:00:00Z`) - new Date(`${desdeIso}T00:00:00Z`)) / 86400000) + 1
+}
+
+function findRoomById(id) {
+    if (id == null) return null
+    const key = Number(id)
+    const local = rooms.value.find((r) => Number(r.id) === key)
+    if (local) return local
+    for (const list of Object.values(moveRoomsCache)) {
+        const found = (list || []).find((r) => Number(r.id) === key)
+        if (found) return found
+    }
+    return null
+}
+
+function onReservaDragStart(event, ev, day, roomId) {
+    if (!canManage.value) {
+        event.preventDefault()
+        return
+    }
+    dragSource.value = {
+        reservaId: Number(ev.id),
+        roomId: Number(roomId ?? ev.habitacion_id),
+        day
+    }
+    dragOverKey.value = null
+    if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = 'move'
+        event.dataTransfer.setData('text/plain', String(ev.id))
+    }
+}
+
+function onReservaDragEnd() {
+    dragSource.value = null
+    dragOverKey.value = null
+}
+
+/** Mapa y Día: se puede soltar en otra habitación o en otro día de la misma habitación. */
+function onRoomDragOver(event, room, key, day) {
+    const src = dragSource.value
+    if (!src || !canManage.value) return
+    if (Number(room.id) === src.roomId && day === src.day) return
+    event.preventDefault()
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+    dragOverKey.value = key
+}
+
+function onRoomDrop(event, room, day) {
+    event.preventDefault()
+    const src = dragSource.value
+    dragSource.value = null
+    dragOverKey.value = null
+    if (!src || !canManage.value) return
+    if (Number(room.id) === src.roomId && day === src.day) return
+    const reserva = enrichedReservas.value.find((r) => Number(r.id) === src.reservaId)
+    if (!reserva) return
+    openMoveDialog(reserva, src.day, room, day)
+}
+
+/** Mensual: no hay columnas de habitación, así que el diálogo pide casa y habitación. */
+function onMonthDayDragOver(event, day) {
+    if (!dragSource.value || !canManage.value) return
+    event.preventDefault()
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+    dragOverKey.value = `m-${day}`
+}
+
+function onMonthDayDrop(event, day) {
+    event.preventDefault()
+    const src = dragSource.value
+    dragSource.value = null
+    dragOverKey.value = null
+    if (!src || !canManage.value) return
+    const reserva = enrichedReservas.value.find((r) => Number(r.id) === src.reservaId)
+    if (!reserva) return
+    openMoveDialog(reserva, src.day, null, day)
+}
+
+function openMoveDialog(reserva, sourceDay, room, targetDay = sourceDay) {
+    const entrada = String(reserva.fecha_entrada).slice(0, 10)
+    const ultimaNoche = shiftIso(String(reserva.fecha_salida).slice(0, 10), -1)
+    const effectiveTargetDay = targetDay || sourceDay
+    const changesDay = effectiveTargetDay !== sourceDay
+
+    moveDraft.reservaId = reserva.id
+    moveDraft.clienteNombre = reserva.cliente_nombre
+    moveDraft.habitacionOrigenId = Number(reserva.habitacion_id)
+    moveDraft.habitacionOrigenNombre = reserva.habitacion_nombre || ''
+    moveDraft.entrada = entrada
+    moveDraft.ultimaNoche = ultimaNoche
+    moveDraft.sourceDay = sourceDay
+    moveDraft.targetDay = effectiveTargetDay
+    moveDraft.requiresRoom = !room
+    moveDraft.casaId = room ? Number(room.casa_id) : Number(reserva.casa_id)
+    moveDraft.habitacionId = room
+        ? Number(room.id)
+        : (changesDay ? Number(reserva.habitacion_id) : null)
+    moveDraft.scope = 'una'
+    moveDraft.desde = sourceDay
+    moveDraft.hasta = sourceDay
+    moveDialogOpen.value = true
+
+    if (moveDraft.requiresRoom) {
+        loadMoveRooms(moveDraft.casaId)
+    }
+}
+
+/** Carga las habitaciones de una casa (puede no estar cargada en la vista Mensual). */
+async function loadMoveRooms(casaId) {
+    if (casaId == null || moveRoomsCache[casaId]) return
+    moveRoomsLoading.value = true
+    try {
+        const { data } = await api.get('/reservas/calendario', {
+            params: {
+                desde: moveDraft.sourceDay,
+                hasta: moveDraft.sourceDay,
+                casa_id: casaId
+            },
+            skipScopeParams: true
+        })
+        moveRoomsCache[casaId] = data.data?.habitaciones ?? []
+    } catch (error) {
+        Notify.create({ type: 'negative', message: 'No se pudieron cargar las habitaciones de la casa.' })
+    } finally {
+        moveRoomsLoading.value = false
+    }
+}
+
+function onMoveCasaChange(casaId) {
+    moveDraft.casaId = casaId == null ? null : Number(casaId)
+    moveDraft.habitacionId = null
+    loadMoveRooms(moveDraft.casaId)
+}
+
+function onMoveScopeChange(scope) {
+    moveDraft.scope = scope
+    if (scope === 'una') {
+        moveDraft.desde = moveDraft.sourceDay
+        moveDraft.hasta = moveDraft.sourceDay
+    } else if (scope === 'todas') {
+        moveDraft.desde = moveDraft.entrada
+        moveDraft.hasta = moveDraft.ultimaNoche
+    } else if (scope === 'varias') {
+        moveDraft.desde = moveDraft.sourceDay
+        moveDraft.hasta = moveDraft.sourceDay
+    }
+}
+
+const moveCasaOptions = computed(() => (
+    proyectoStore.casas.map((c) => ({ label: c.nombre, value: Number(c.id) }))
+))
+
+const moveDayShift = computed(() => {
+    if (!moveDraft.sourceDay || !moveDraft.targetDay) return 0
+    return Math.round(
+        (new Date(`${moveDraft.targetDay}T00:00:00Z`) - new Date(`${moveDraft.sourceDay}T00:00:00Z`)) / 86400000
+    )
+})
+
+const moveSameRoom = computed(() => (
+    moveDraft.habitacionId != null
+    && Number(moveDraft.habitacionId) === Number(moveDraft.habitacionOrigenId)
+))
+
+const moveNuevaFechaEntrada = computed(() => (
+    moveDraft.desde ? shiftIso(moveDraft.desde, moveDayShift.value) : ''
+))
+
+const moveNuevaFechaFin = computed(() => (
+    moveDraft.hasta ? shiftIso(moveDraft.hasta, moveDayShift.value) : ''
+))
+
+const moveRoomOptions = computed(() => {
+    const list = moveRoomsCache[moveDraft.casaId] || []
+    return list
+        .filter((h) => h.activo !== false && (moveDayShift.value !== 0 || Number(h.id) !== moveDraft.habitacionOrigenId))
+        .map((h) => ({
+            label: `${h.nombre}${Number(h.id) === moveDraft.habitacionOrigenId ? ' (actual)' : ''} · ${h.tipo === 'privada' ? 'Privada' : 'Compartida'} · ${h.capacidad} pax`,
+            value: Number(h.id)
+        }))
+})
+
+const moveScopeOptions = computed(() => [
+    { label: `Solo la noche del ${formatDayShort(moveDraft.sourceDay)}`, value: 'una' },
+    {
+        label: `Todas las noches (${formatDayShort(moveDraft.entrada)} → ${formatDayShort(moveDraft.ultimaNoche)})`,
+        value: 'todas'
+    },
+    { label: 'Varias noches (elegir rango)', value: 'varias' }
+])
+
+const moveTargetRoom = computed(() => findRoomById(moveDraft.habitacionId))
+const moveTargetRoomNombre = computed(() => moveTargetRoom.value?.nombre || '—')
+const moveTargetCasaNombre = computed(() => (
+    moveTargetRoom.value?.casa_nombre
+    || proyectoStore.casas.find((c) => Number(c.id) === Number(moveDraft.casaId))?.nombre
+    || '—'
+))
+
+const moveRangoValido = computed(() => {
+    const d = moveDraft
+    return Boolean(d.habitacionId)
+        && (!moveSameRoom.value || moveDayShift.value !== 0)
+        && Boolean(d.desde)
+        && Boolean(d.hasta)
+        && d.desde <= d.hasta
+        && d.desde >= d.entrada
+        && d.hasta <= d.ultimaNoche
+})
+
+const moveNoches = computed(() => (
+    moveRangoValido.value ? nightsBetween(moveDraft.desde, moveDraft.hasta) : 0
+))
+
+/** Describe las noches que se quedan en la habitación original (la reserva se divide). */
+const moveResto = computed(() => {
+    if (!moveRangoValido.value) return ''
+    const d = moveDraft
+    const antes = d.desde > d.entrada ? nightsBetween(d.entrada, shiftIso(d.desde, -1)) : 0
+    const despues = d.hasta < d.ultimaNoche ? nightsBetween(shiftIso(d.hasta, 1), d.ultimaNoche) : 0
+    if (!antes && !despues) return ''
+    const partes = []
+    if (antes) partes.push(`${antes} noche(s) antes`)
+    if (despues) partes.push(`${despues} noche(s) después`)
+    return `Las demás noches (${partes.join(' y ')}) se quedan en ${d.habitacionOrigenNombre}.`
+})
+
+async function confirmMoveReserva() {
+    if (!moveRangoValido.value || moveSaving.value) return
+    moveSaving.value = true
+    try {
+        await api.post(`/reservas/${moveDraft.reservaId}/mover`, {
+            habitacion_id: moveDraft.habitacionId,
+            fecha_desde: moveDraft.desde,
+            fecha_hasta: moveDraft.hasta,
+            nueva_fecha_entrada: moveNuevaFechaEntrada.value
+        })
+        moveDialogOpen.value = false
+        Notify.create({ type: 'positive', message: `Reserva de ${moveDraft.clienteNombre} movida.` })
+        await loadData()
+    } catch (error) {
+        Notify.create({
+            type: 'negative',
+            message: Object.values(error.response?.data?.errors || {})?.[0]?.[0]
+                || error.response?.data?.message
+                || 'No se pudo mover la reserva.'
+        })
+    } finally {
+        moveSaving.value = false
+    }
+}
+
 function goCreate(habitacionId, fecha) {
     detailOpen.value = false
     confirmCancel.value = false
@@ -3243,6 +3680,44 @@ onMounted(async () => {
 
 .book-cell:hover {
     background: var(--plan-soft);
+}
+
+/* Arrastrar reservas entre habitaciones */
+.book-cell.is-drop-target,
+.grid-cell.is-drop-target,
+.mday.is-drop-target {
+    outline: 2px dashed #b8893b;
+    outline-offset: -2px;
+    background: rgba(184, 137, 59, 0.14);
+}
+
+.plan-card[draggable='true'],
+.book-name[draggable='true'],
+.cal-ev[draggable='true'] {
+    cursor: grab;
+}
+
+.plan-card[draggable='true']:active,
+.book-name[draggable='true']:active,
+.cal-ev[draggable='true']:active {
+    cursor: grabbing;
+}
+
+.move-dialog {
+    width: 480px;
+    max-width: 95vw;
+}
+
+.move-question {
+    font-size: 15px;
+    line-height: 1.5;
+}
+
+.move-summary {
+    background: #f3ece1;
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 13px;
 }
 
 .book-name {
