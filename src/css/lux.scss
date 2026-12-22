@@ -111,7 +111,7 @@
     color: rgba(247, 239, 227, 0.55);
 }
 
-// Login (fondo oscuro): autofill en blanco y etiqueta flotante para que no se monte.
+// Login (fondo oscuro): autofill sin recuadro de fondo, texto blanco y etiqueta flotante.
 .lux-field input:-webkit-autofill,
 .lux-field input:-webkit-autofill:hover,
 .lux-field input:-webkit-autofill:focus,
@@ -120,11 +120,11 @@
     color: #fff !important;
     caret-color: #fff !important;
     background-color: transparent !important;
-    -webkit-box-shadow: 0 0 0 1000px transparent inset !important;
-    box-shadow: 0 0 0 1000px transparent inset !important;
-    -webkit-background-clip: padding-box !important;
-    background-clip: padding-box !important;
-    transition: background-color 99999s ease-out 0s !important;
+    -webkit-box-shadow: none !important;
+    box-shadow: none !important;
+    -webkit-background-clip: text !important;
+    background-clip: text !important;
+    transition: background-color 999999s ease-in-out 0s !important;
     filter: none !important;
 }
 

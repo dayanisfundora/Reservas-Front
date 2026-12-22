@@ -41,17 +41,20 @@
 
                     <h2 class="lux-title keycard-title">Iniciar sesión</h2>
 
-                    <q-form class="keycard-form" @submit="submitLogin">
+                    <q-form class="keycard-form" autocomplete="off" @submit="submitLogin">
                         <q-input
                             v-model="loginForm.name"
                             dark
                             type="text"
                             label="Usuario o correo"
-                            autocomplete="username"
+                            autocomplete="off"
+                            :readonly="fieldsLocked"
                             class="lux-field"
                             :disable="submitting"
                             lazy-rules
                             :rules="usernameRules"
+                            @focus="unlockFields"
+                            @pointerdown="unlockFields"
                         >
                             <template #prepend>
                                 <q-icon name="person_outline" size="20px" />
@@ -63,11 +66,14 @@
                             dark
                             :type="showPassword ? 'text' : 'password'"
                             label="Contraseña"
-                            autocomplete="current-password"
+                            autocomplete="new-password"
+                            :readonly="fieldsLocked"
                             class="lux-field"
                             :disable="submitting"
                             lazy-rules
                             :rules="passwordRules"
+                            @focus="unlockFields"
+                            @pointerdown="unlockFields"
                         >
                             <template #prepend>
                                 <q-icon name="lock_outline" size="20px" />
@@ -171,10 +177,15 @@ const forgotOpen = ref(false)
 const forgotSubmitting = ref(false)
 const forgotEmail = ref('')
 const showPassword = ref(false)
+const fieldsLocked = ref(true)
 const loginForm = reactive({
     name: '',
     password: ''
 })
+
+function unlockFields() {
+    if (fieldsLocked.value) fieldsLocked.value = false
+}
 
 const brandInitial = computed(() => (String(brandStore.name || 'R').trim().charAt(0) || 'R').toUpperCase())
 const cardNumber = String(new Date().getFullYear()).padStart(4, '0')
